@@ -1,0 +1,87 @@
+name: Release slim LLVM
+
+# Publishes LLVM's official Linux release tarballs cut down to the files workerd's toolchain uses,
+# as the llvm-slim-<version> release (build/llvm/slim-release.py). The SHA-256 inputs pin the
+# official tarballs that the archives are made from; each archive's own SHA-256 is printed in the
+# job summary. A pull request that changes the script or this workflow makes the archives of the
+# default version without publishing them.
+
+on:
+  pull_request:
+    paths:
+      - build/llvm/slim-release.py
+      - .github/workflows/llvm-slim.yml
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'LLVM version'
+        default: '22.1.8'
+      x64_sha256:
+        description: 'SHA-256 of LLVM-<version>-Linux-X64.tar.xz'
+        default: 'df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384'
+      arm64_sha256:
+        description: 'SHA-256 of LLVM-<version>-Linux-ARM64.tar.xz'
+        default: '805efad2bb91cb4967fa569e0881d10c0f69c04461cf671cccbae19f547acc34'
+
+permissions:
+  contents: write
+
+# A pull request has no inputs, so it takes the defaults above.
+env:
+  LLVM_VERSION: ${{ inputs.version || '22.1.8' }}
+  RELEASE: llvm-slim-${{ inputs.version || '22.1.8' }}
+
+jobs:
+  create-release:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create GitHub release
+        run: gh release create -R ${{ github.repository }} $RELEASE --notes "LLVM $LLVM_VERSION's Linux release, cut down to the files workerd's toolchain uses." || true
+        env:
+          GITHUB_TOKEN: ${{ github.TOKEN }}
+  build:
+    needs: create-release
+    # Runs when create-release is skipped, for a pull request.
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - release_arch: X64
+            arch: x86_64
+            sha256: ${{ inputs.x64_sha256 || 'df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384' }}
+          - release_arch: ARM64
+            arch: aarch64
+            sha256: ${{ inputs.arm64_sha256 || '805efad2bb91cb4967fa569e0881d10c0f69c04461cf671cccbae19f547acc34' }}
+    runs-on: ubuntu-24.04
+    name: linux-${{ matrix.platform.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download and verify the official release
+        env:
+          SHA256: ${{ matrix.platform.sha256 }}
+        run: |
+          set -euo pipefail
+          TARBALL=LLVM-$LLVM_VERSION-Linux-${{ matrix.platform.release_arch }}.tar.xz
+          curl -fsSL -o "$TARBALL" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$TARBALL"
+          echo "$SHA256  $TARBALL" | sha256sum -c -
+          echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"
+      - name: Slim
+        run: |
+          set -euo pipefail
+          OUTPUT=llvm-$LLVM_VERSION-linux-${{ matrix.platform.arch }}-slim.tar.zst
+          zstd --version
+          python3 build/llvm/slim-release.py "$TARBALL" "$OUTPUT"
+          {
+            echo '```'
+            sha256sum "$OUTPUT"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "OUTPUT=$OUTPUT" >> "$GITHUB_ENV"
+      - name: Upload
+        if: github.event_name == 'workflow_dispatch'
+        # Never replaces an existing asset: workerd pins each one's SHA-256.
+        run: gh release upload -R ${{ github.repository }} $RELEASE "$OUTPUT"
+        env:
+          GITHUB_TOKEN: ${{ github.TOKEN }}
