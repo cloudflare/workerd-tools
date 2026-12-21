@@ -29,7 +29,7 @@ jobs:
           gh release create -R ${{ github.repository }} $RELEASE_NAME || true
           
           # Excludes ~70% of files, making this archive faster to process
-          EXCLUDES=(':(exclude)css' ':(exclude)conformance-checkers' ':(exclude)svg')
+          EXCLUDES=(':(exclude)css' ':(exclude)conformance-checkers' ':(exclude)svg' ':(exclude)third_party')
           # Keep html/webappapis but exclude the rest of html/. A pathspec
           # exclude can't be undone by a later include, so exclude each
           # other top-level entry of html/ individually.
